@@ -1,0 +1,54 @@
+# Golden Q&A set — the regression suite's backbone.
+#
+# Each case: question → the document AND section that must be retrieved.
+# Matching is by (doc_id, heading_substring), resolved to chunk ids at eval time,
+# so cases survive chunk-id churn as long as document structure is stable.
+
+cases:
+  - question: "How much notice is required to terminate the agreement for convenience?"
+    doc: msa_service
+    section: "Termination for Convenience"
+
+  - question: "Is there a cap on liability, and how is it calculated?"
+    doc: msa_service
+    section: "Liability Cap"
+
+  - question: "Are lost profits recoverable as damages?"
+    doc: msa_service
+    section: "Excluded Damages"
+
+  - question: "Which state's law governs the master services agreement?"
+    doc: msa_service
+    section: "Governing Law"
+
+  - question: "Are accrued fees payable if the agreement is terminated?"
+    doc: msa_service
+    section: "Effect of Termination"
+
+  - question: "How long do confidentiality obligations survive after the agreement ends?"
+    doc: nda_mutual
+    section: "Term and Survival"
+
+  - question: "Can confidential information be shared with attorneys and advisors?"
+    doc: nda_mutual
+    section: "Permitted Disclosures"
+
+  - question: "What must the receiving party do with confidential materials when the agreement ends?"
+    doc: nda_mutual
+    section: "Return of Materials"
+
+  - question: "What uptime percentage does the hosting service guarantee?"
+    doc: sla_hosting
+    section: "Uptime Commitment"
+
+  - question: "What service credit applies if monthly uptime falls below 99.0 percent?"
+    doc: sla_hosting
+    section: "Service Credits"
+
+  - question: "How quickly must a Priority 1 incident receive a response?"
+    doc: sla_hosting
+    section: "Support Response"
+
+  - question: "Does scheduled maintenance count against the uptime commitment?"
+    doc: sla_hosting
+    section: "Scheduled Maintenance"

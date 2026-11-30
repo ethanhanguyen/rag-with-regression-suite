@@ -15,7 +15,7 @@ build/
 htmlcov/
 
 # Local data & secrets — never commit real corpora or keys
-data/
+/data/
 .env
 *.local.toml
 evals/*.local.json
