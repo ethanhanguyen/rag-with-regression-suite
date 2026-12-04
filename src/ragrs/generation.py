@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from . import settings
 from .caching import QueryCache
 from .llm import LLM, FakeLLM
 from .retrieval import HybridRetriever
 
-_SYSTEM = (
+ANSWER_SYSTEM = (
     "You answer strictly from the numbered context passages. "
     "Cite the passage numbers you used, like [1]. "
     "If the context does not contain the answer, say exactly: NOT IN CONTEXT."
@@ -17,6 +18,10 @@ _USER_TEMPLATE = """Question: {question}
 CONTEXT:
 {context}
 """
+
+
+def format_prompt(question: str, context: str) -> str:
+    return _USER_TEMPLATE.format(question=question, context=context)
 
 
 def format_context(hits: list) -> str:
@@ -35,13 +40,13 @@ class RAGPipeline:
         corpus_fingerprint: str,
         llm: LLM | None = None,
         cache: QueryCache | None = None,
-        top_k: int = 5,
+        top_k: int | None = None,
     ):
         self.retriever = retriever
         self.fingerprint = corpus_fingerprint
         self.llm = llm or FakeLLM()
         self.cache = cache or QueryCache()
-        self.top_k = top_k
+        self.top_k = top_k if top_k is not None else settings.TOP_K
 
     def retrieve(self, query: str):
         cached = self.cache.get(query, self.fingerprint)
@@ -54,7 +59,7 @@ class RAGPipeline:
     def answer(self, query: str) -> dict:
         hits, cache_hit = self.retrieve(query)
         context = format_context(hits)
-        text = self.llm.complete(_SYSTEM, _USER_TEMPLATE.format(question=query, context=context))
+        text = self.llm.complete(ANSWER_SYSTEM, format_prompt(query, context))
         return {
             "query": query,
             "answer": text,

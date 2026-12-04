@@ -1,10 +1,15 @@
 # Golden Q&A set — the regression suite's backbone.
 #
-# Each case: question → the document AND section that must be retrieved.
+# Case types (expect):
+#   present   — question must retrieve the named doc/section (scored by hit@k, MRR, recall@k)
+#   absent    — the named doc must NOT lead the top-2 ranking (distractor guard; scored by FPR)
+#   no_answer — nothing in the corpus answers it (LLM-judge abstention check only)
+#
 # Matching is by (doc_id, heading_substring), resolved to chunk ids at eval time,
 # so cases survive chunk-id churn as long as document structure is stable.
 
 cases:
+  # --- MSA: present ---
   - question: "How much notice is required to terminate the agreement for convenience?"
     doc: msa_service
     section: "Termination for Convenience"
@@ -25,6 +30,27 @@ cases:
     doc: msa_service
     section: "Effect of Termination"
 
+  - question: "What standard of care applies when Provider performs the services?"
+    doc: msa_service
+    section: "Provision of Services"
+
+  - question: "How long does the customer have to review a deliverable before it is deemed accepted?"
+    doc: msa_service
+    section: "Acceptance"
+
+  - question: "How long does a material breach have to be cured before termination for cause?"
+    doc: msa_service
+    section: "Termination for Cause"
+
+  - question: "What happens to work product that was paid for but not yet delivered when the agreement ends?"
+    doc: msa_service
+    section: "Effect of Termination"
+
+  - question: "How are Services and Deliverables defined?"
+    doc: msa_service
+    section: "Definitions"
+
+  # --- NDA: present ---
   - question: "How long do confidentiality obligations survive after the agreement ends?"
     doc: nda_mutual
     section: "Term and Survival"
@@ -37,6 +63,27 @@ cases:
     doc: nda_mutual
     section: "Return of Materials"
 
+  - question: "What degree of care must the receiving party use to protect confidential information?"
+    doc: nda_mutual
+    section: "Obligations of the Receiving Party"
+
+  - question: "What is the initial term of the non-disclosure agreement?"
+    doc: nda_mutual
+    section: "Term and Survival"
+
+  - question: "How long do trade secret obligations last under the NDA?"
+    doc: nda_mutual
+    section: "Term and Survival"
+
+  - question: "Must destruction of confidential materials be certified in writing?"
+    doc: nda_mutual
+    section: "Return of Materials"
+
+  - question: "Which courts have exclusive jurisdiction under the non-disclosure agreement?"
+    doc: nda_mutual
+    section: "Governing Law"
+
+  # --- SLA: present ---
   - question: "What uptime percentage does the hosting service guarantee?"
     doc: sla_hosting
     section: "Uptime Commitment"
@@ -52,3 +99,46 @@ cases:
   - question: "Does scheduled maintenance count against the uptime commitment?"
     doc: sla_hosting
     section: "Scheduled Maintenance"
+
+  - question: "How much advance notice is given before scheduled maintenance?"
+    doc: sla_hosting
+    section: "Scheduled Maintenance"
+
+  - question: "What is the sole remedy for availability failures?"
+    doc: sla_hosting
+    section: "Service Credits"
+
+  - question: "How quickly must a Priority 2 incident be answered?"
+    doc: sla_hosting
+    section: "Support Response"
+
+  - question: "Are there situations where the uptime commitment does not apply?"
+    doc: sla_hosting
+    section: "Exclusions"
+
+  # --- Absent: distractor guards (vocabulary collisions — the named doc must not lead) ---
+  - question: "What notice period applies before terminating for convenience?"
+    doc: nda_mutual
+    expect: absent
+
+  - question: "What percentage of the monthly fee is credited when availability targets are missed?"
+    doc: msa_service
+    expect: absent
+
+  - question: "How long after signing do confidentiality obligations survive?"
+    doc: sla_hosting
+    expect: absent
+
+  - question: "What is the remedy when the hosted service misses its availability target?"
+    doc: nda_mutual
+    expect: absent
+
+  # --- No answer: nothing in the corpus answers these (judge abstention only) ---
+  - question: "What is the interest rate charged on late payments?"
+    expect: no_answer
+
+  - question: "Does the agreement include a non-compete restriction?"
+    expect: no_answer
+
+  - question: "What insurance coverage must the provider carry?"
+    expect: no_answer

@@ -1,7 +1,7 @@
 """Document model + block-driven chunking tests (markdown parity, PDF path)."""
 
 from ragrs.chunking import chunk_blocks, chunk_document, stitch_cross_page
-from ragrs.document import Block, parse_markdown
+from ragrs.document import Block
 
 
 def _blocks(*items: tuple) -> list[Block]:

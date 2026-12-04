@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import settings
 from .document import Block, blocks_to_text, parse_markdown, parse_pdf
 
 _ARTICLE = re.compile(r"^(?P<title>ARTICLE\s+[IVXLC0-9]+\b.*)$", re.IGNORECASE)
@@ -25,8 +26,6 @@ _SECTION = re.compile(r"^(?P<num>SECTION\s+[0-9.]+)\s+(?P<rest>.+)$", re.IGNOREC
 _EXHIBIT = re.compile(r"^(?P<title>EXHIBIT\s+[A-Z0-9]+\b.*)$", re.IGNORECASE)
 _NUMBERED = re.compile(r"^(?P<num>[0-9]{1,2}\.)\s+(?P<rest>.+)$")
 
-_WINDOW = 900       # fallback window size (chars)
-_OVERLAP = 150      # fallback overlap (chars)
 
 
 @dataclass
@@ -54,13 +53,13 @@ class Chunk:
 
 
 def _slug(text: str) -> str:
-    words = re.findall(r"[a-zA-Z0-9]+", text.lower())[:4]
+    words = re.findall(r"[a-zA-Z0-9]+", text.lower())[: settings.SLUG_MAX_WORDS]
     return "--".join(words) if words else "part"
 
 
 def _corpus_id(doc_id: str, text: str) -> str:
     """Stable document fingerprint — feeds cache invalidation and chunk ids."""
-    digest = hashlib.sha256(f"{doc_id}\n{text}".encode()).hexdigest()[:12]
+    digest = hashlib.sha256(f"{doc_id}\n{text}".encode()).hexdigest()[: settings.FINGERPRINT_HEX_CHARS]
     return f"{doc_id}-{digest}"
 
 
@@ -222,12 +221,12 @@ def chunk_blocks(doc_id: str, blocks: list[Block]) -> list[Chunk]:
         )
 
     # No structure at all -> sliding window so retrieval still has grain.
-    if len(chunks) <= 1 and len(text) > _WINDOW * 1.5:
+    if len(chunks) <= 1 and len(text) > settings.CHUNK_WINDOW * 1.5:
         chunks = []
-        step = _WINDOW - _OVERLAP
-        for i, start in enumerate(range(0, max(len(text) - _OVERLAP, 1), step)):
+        step = settings.CHUNK_WINDOW - settings.CHUNK_OVERLAP
+        for i, start in enumerate(range(0, max(len(text) - settings.CHUNK_OVERLAP, 1), step)):
             cid = f"{fp}#win--{i:03d}"
-            chunks.append(Chunk(id=cid, doc_id=doc_id, text=text[start : start + _WINDOW], index=i))
+            chunks.append(Chunk(id=cid, doc_id=doc_id, text=text[start : start + settings.CHUNK_WINDOW], index=i))
     return chunks
 
 

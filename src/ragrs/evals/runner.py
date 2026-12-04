@@ -3,25 +3,35 @@
 Usage:
     ragrs eval                     # compare current metrics to the stored baseline
     ragrs eval --update-baseline   # persist current metrics as the new floor
+    ragrs eval --hybrid --json     # offline dense stand-in (TF-IDF) + full per-case output
 
-Exit codes: 0 = pass, 2 = regression (metrics below baseline minus tolerance).
-The gate is the point: a chunking or retrieval change that degrades quality
-fails the build instead of failing users.
+Exit codes: 0 = pass, 2 = regression, missing baseline, or corpus drift.
+The gate fails closed: no baseline, a changed corpus fingerprint, or a degraded
+metric all fail the build instead of failing users.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
 from ..chunking import chunk_corpus
-from ..retrieval import Embedder, HybridRetriever
+from ..generation import ANSWER_SYSTEM, format_context, format_prompt
+from ..llm import LLM, embedder_from_env, llm_from_env
+from ..retrieval import Embedder, HybridRetriever, TfidfEmbedder
+from ..settings import ABSENT_K, BASELINE_PATH, DEFAULT_CORPUS, EVAL_K, TOLERANCE
 from .golden import load_golden
-from .metrics import hit_rate_at_k, mrr
+from .judge import judge_faithfulness
+from .metrics import hit_rate_at_k, mrr, recall_at_k
 
-BASELINE_PATH = Path("evals/baselines.json")
-TOLERANCE = 0.02  # allow tiny float jitter; real regressions are bigger
+logger = logging.getLogger(__name__)
+
+_BASELINE_METRICS = ("hit_at_k", "mrr", "recall_at_k", "fpr")
+_HIGHER_IS_BETTER = ("hit_at_k", "mrr", "recall_at_k", "faithfulness", "abstention")
+_LOWER_IS_BETTER = ("fpr",)
 
 
 def load_corpus(corpus_dir: Path | str) -> dict[str, str]:
@@ -31,85 +41,203 @@ def load_corpus(corpus_dir: Path | str) -> dict[str, str]:
         docs[path.stem] = path.read_text()
     if not docs:
         raise SystemExit(f"no markdown documents found in {corpus_dir}")
+    logger.debug("loaded %d documents from %s", len(docs), corpus_dir)
     return docs
 
 
+def config_label(embedder: Embedder | None) -> str:
+    if embedder is None:
+        return "bm25"
+    if isinstance(embedder, TfidfEmbedder):
+        return "hybrid-tfidf"
+    return "hybrid"
+
+
 def run_eval(
-    corpus_dir: Path,
-    k: int = 5,
+    corpus_dir: Path | str,
+    k: int | None = None,
     embedder: Embedder | None = None,
-    config: str | None = None,
+    golden_path: str | Path | None = None,
+    llm: LLM | None = None,
 ) -> dict:
     """Run the golden set against the corpus; returns the metrics dict."""
-
+    k = k if k is not None else EVAL_K
     docs = load_corpus(corpus_dir)
     chunks, fingerprint = chunk_corpus(docs)
-    retriever = HybridRetriever(chunks, embedder=embedder)  # type: ignore[arg-type]
-    cases = load_golden(config)
+    retriever = HybridRetriever(chunks, embedder=embedder)
+    cases = load_golden(golden_path)
+    logger.info("eval start: config=%s k=%d cases=%d chunks=%d", config_label(embedder), k, len(cases), len(chunks))
 
     hits: list[float] = []
-    recip: list[float] = []
+    recips: list[float] = []
+    recalls: list[float] = []
+    fps: list[float] = []
+    faiths: list[float] = []
+    abstains: list[float] = []
     per_case: list[dict] = []
 
     for case in cases:
         relevant = case.relevant_ids(chunks)
         retrieved = retriever.retrieve(case.question, k=k)
         ids = [c.id for c, _ in retrieved]
-        h = hit_rate_at_k(ids, relevant, k)
-        r = mrr(ids, relevant)
-        hits.append(h)
-        recip.append(r)
-        per_case.append(
-            {"question": case.question, "hit": h, "mrr": r, "retrieved_docs": [c.doc_id for c, _ in retrieved[:k]]}
-        )
+        retrieved_docs = [c.doc_id for c, _ in retrieved]
+        entry: dict = {"question": case.question, "expect": case.expect, "retrieved_docs": retrieved_docs}
 
-    return {
-        "config": config or "bm25" if embedder is None else "hybrid",
+        if case.expect == "absent":
+            # Distractor guard at ABSENT_K depth: with few docs, top-k spans every
+            # doc; the guard asserts the lure doc does not *lead* the ranking.
+            guard_docs = [c.doc_id for c, _ in retriever.retrieve(case.question, k=ABSENT_K)]
+            fp = 1.0 if case.doc in guard_docs else 0.0
+            fps.append(fp)
+            entry["false_positive"] = fp
+        elif case.expect == "no_answer":
+            logger.debug("no-answer case (retrieval skipped): %r", case.question)
+        else:
+            h = hit_rate_at_k(ids, relevant, k)
+            r = mrr(ids, relevant)
+            rc = recall_at_k(ids, relevant, k)
+            hits.append(h)
+            recips.append(r)
+            recalls.append(rc)
+            entry.update(hit=h, mrr=r, recall=rc)
+
+        if llm is not None:
+            context = format_context(retrieved)
+            answer = llm.complete(ANSWER_SYSTEM, format_prompt(case.question, context))
+            entry["answer"] = answer
+            if case.expect == "no_answer":
+                abstained = answer.strip().upper().startswith("NOT IN CONTEXT")
+                abstains.append(1.0 if abstained else 0.0)
+                entry["abstained"] = abstained
+            else:
+                entry["faithfulness"] = judge_faithfulness(llm, case.question, answer, context)
+                faiths.append(entry["faithfulness"])
+
+        per_case.append(entry)
+
+    def _mean(values: list[float]) -> float:
+        return round(sum(values) / len(values), 4) if values else 0.0
+
+    result: dict = {
+        "config": config_label(embedder),
         "corpus_fingerprint": fingerprint,
         "k": k,
         "cases": len(cases),
-        "hit_at_k": round(sum(hits) / len(hits), 4) if hits else 0.0,
-        "mrr": round(sum(recip) / len(recip), 4) if recip else 0.0,
+        "retrieval_cases": len(hits),
+        "hit_at_k": _mean(hits),
+        "mrr": _mean(recips),
+        "recall_at_k": _mean(recalls),
+        "fpr": _mean(fps),
+        "judge": "llm" if llm is not None else "skipped",
         "per_case": per_case,
     }
+    if faiths:
+        result["faithfulness"] = _mean(faiths)
+    if abstains:
+        result["abstention"] = _mean(abstains)
+    logger.info(
+        "eval done: hit@k=%s mrr=%s recall@k=%s fpr=%s",
+        result["hit_at_k"],
+        result["mrr"],
+        result["recall_at_k"],
+        result["fpr"],
+    )
+    return result
 
 
-def gate(result: dict, baseline_path: Path = BASELINE_PATH, update: bool = False) -> int:
-    """Compare to baseline; returns process exit code."""
+def _say(msg: str) -> None:
+    """Gate commentary goes to stderr; stdout stays pipeable (`--json`)."""
+    print(msg, file=sys.stderr)
+
+
+def gate(result: dict, baseline_path: Path | str | None = None, update: bool = False) -> int:
+    """Compare to baseline; returns process exit code. Fails closed."""
+    path = Path(baseline_path) if baseline_path is not None else Path(BASELINE_PATH)
+
     if update:
-        baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        baseline_path.write_text(json.dumps({"hit_at_k": result["hit_at_k"], "mrr": result["mrr"]}, indent=2) + "\n")
-        print(f"baseline updated: hit@{result['k']}={result['hit_at_k']}, mrr={result['mrr']}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {metric: result[metric] for metric in _BASELINE_METRICS}
+        payload["corpus_fingerprint"] = result["corpus_fingerprint"]
+        for metric in ("faithfulness", "abstention"):
+            if metric in result:
+                payload[metric] = result[metric]
+        path.write_text(json.dumps(payload, indent=2) + "\n")
+        _say(f"baseline updated: {json.dumps(payload)}")
         return 0
 
-    if not baseline_path.exists():
-        print("no baseline stored — current metrics would become the baseline:")
-        print(json.dumps({k: result[k] for k in ("hit_at_k", "mrr")}, indent=2))
-        return 0
-
-    baseline = json.loads(baseline_path.read_text())
-    regressions = []
-    for metric in ("hit_at_k", "mrr"):
-        current, floor = result[metric], baseline.get(metric, 0.0)
-        if current < floor - TOLERANCE:
-            regressions.append(f"{metric}: {current} < baseline {floor} - {TOLERANCE}")
-
-    if regressions:
-        print("REGRESSION — eval gate failed:")
-        for r in regressions:
-            print(f"  {r}")
+    if not path.exists():
+        _say(f"ERROR — no baseline at {path}. Run `ragrs eval --update-baseline` to set the floor.")
         return 2
 
-    print(f"eval gate passed: hit@{result['k']}={result['hit_at_k']} (floor {baseline['hit_at_k']}), "
-          f"mrr={result['mrr']} (floor {baseline['mrr']})")
+    baseline = json.loads(path.read_text())
+    if baseline.get("corpus_fingerprint") != result["corpus_fingerprint"]:
+        _say(
+            "ERROR — corpus fingerprint changed since baseline "
+            f"({baseline.get('corpus_fingerprint')} → {result['corpus_fingerprint']}). "
+            "If the corpus change is intentional, re-baseline with --update-baseline."
+        )
+        return 2
+
+    regressions: list[str] = []
+    unenforced: list[str] = []
+    compared: list[str] = []
+    for metric in _HIGHER_IS_BETTER + _LOWER_IS_BETTER:
+        if metric not in result:
+            continue
+        if metric not in baseline:
+            unenforced.append(f"{metric}: not in baseline (re-baseline to enforce)")
+            continue
+        compared.append(metric)
+        current, reference = result[metric], baseline[metric]
+        if metric in _LOWER_IS_BETTER:
+            if current > reference + TOLERANCE:
+                regressions.append(f"{metric}: {current} > baseline {reference} (+{TOLERANCE} tolerance)")
+        elif current < reference - TOLERANCE:
+            regressions.append(f"{metric}: {current} < baseline {reference} (-{TOLERANCE} tolerance)")
+
+    for note in unenforced:
+        logger.warning("gate: %s", note)
+
+    if regressions:
+        _say("REGRESSION — eval gate failed:")
+        for r in regressions:
+            _say(f"  {r}")
+        _print_failing_cases(result)
+        return 2
+
+    _say("eval gate passed: " + ", ".join(f"{m}={result[m]}" for m in compared))
     return 0
 
 
+def _print_failing_cases(result: dict) -> None:
+    """Actionable red: show exactly which cases degraded and what they retrieved."""
+    for case in result.get("per_case", []):
+        if case["expect"] == "present" and (case["hit"] == 0.0 or case["mrr"] < 1.0):
+            _say(f"  FAIL [present] {case['question']} → {case['retrieved_docs']}")
+        elif case["expect"] == "absent" and case.get("false_positive") == 1.0:
+            _say(f"  FAIL [absent] {case['question']} → {case['retrieved_docs']}")
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    update = "--update-baseline" in argv
-    args = [a for a in argv if not a.startswith("--")]
-    corpus = Path(args[0]) if args else Path("fixtures")
-    result = run_eval(corpus)
-    print(json.dumps({k: v for k, v in result.items() if k != "per_case"}, indent=2))
-    return gate(result, update=update)
+    parser = argparse.ArgumentParser(prog="ragrs eval", description="run the golden set; gate on baseline")
+    parser.add_argument("corpus", nargs="?", default=DEFAULT_CORPUS)
+    parser.add_argument("--update-baseline", action="store_true", help="persist current metrics as the new floor")
+    parser.add_argument("--json", action="store_true", help="emit full per-case JSON")
+    parser.add_argument("--golden", default=None, help="path to a golden Q&A YAML (default: shipped set)")
+    parser.add_argument("--hybrid", action="store_true", help="offline hybrid mode: TF-IDF dense stand-in + RRF")
+    parser.add_argument("--k", type=int, default=None, help="top-k for retrieval metrics")
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+
+    embedder: Embedder | None = TfidfEmbedder() if args.hybrid else embedder_from_env()
+    result = run_eval(
+        Path(args.corpus),
+        k=args.k,
+        embedder=embedder,
+        golden_path=args.golden,
+        llm=llm_from_env(),
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(json.dumps({key: value for key, value in result.items() if key != "per_case"}, indent=2))
+    return gate(result, update=args.update_baseline)

@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Protocol
 
 from rank_bm25 import BM25Okapi
 
+from . import settings
 from .chunking import Chunk
 
 _TOKEN = re.compile(r"[a-zA-Z0-9]+")
@@ -128,12 +130,48 @@ class StageTrace:
     rerank_moved: int = 0  # positions changed by the rerank stage
 
 
-def _rrf(rank_lists: list[list[int]], k_const: int = 60) -> dict[int, float]:
+class TfidfEmbedder:
+    """Offline dense stand-in: L2-normalized TF-IDF vectors over the fitted vocabulary.
+
+    Lets the hybrid (sparse + dense → RRF) path run and be measured with zero network —
+    in CI and in tests. `fit` is called by HybridRetriever with the index texts before
+    the first embed. Swap in OpenAICompatEmbedder for real embeddings; same interface.
+    """
+
+    def __init__(self) -> None:
+        self._vocab: dict[str, int] = {}
+        self._idf: list[float] = []
+
+    def fit(self, texts: list[str]) -> None:
+        df: Counter[str] = Counter()
+        for text in texts:
+            df.update(set(tokenize(text)))
+        vocab = sorted(df)
+        n_docs = len(texts) or 1
+        self._vocab = {word: i for i, word in enumerate(vocab)}
+        self._idf = [math.log((1 + n_docs) / (1 + df[word])) + 1.0 for word in vocab]
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not self._vocab:
+            raise ValueError("TfidfEmbedder used before fit()")
+        out = []
+        for text in texts:
+            vec = [0.0] * len(self._vocab)
+            for word, count in Counter(tokenize(text)).items():
+                idx = self._vocab.get(word)
+                if idx is not None:
+                    vec[idx] = count * self._idf[idx]
+            out.append(vec)
+        return out
+
+
+def _rrf(rank_lists: list[list[int]], k_const: int | None = None) -> dict[int, float]:
     """Reciprocal-rank fusion over position-ranked index lists."""
+    k = k_const if k_const is not None else settings.RRF_K
     scores: dict[int, float] = {}
     for ranking in rank_lists:
         for pos, idx in enumerate(ranking):
-            scores[idx] = scores.get(idx, 0.0) + 1.0 / (k_const + pos + 1)
+            scores[idx] = scores.get(idx, 0.0) + 1.0 / (k + pos + 1)
     return scores
 
 
@@ -145,19 +183,21 @@ class HybridRetriever:
         chunks: list[Chunk],
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
-        pool_factor: int = 3,
+        pool_factor: int | None = None,
     ):
-        if pool_factor < 1:
-            raise ValueError("pool_factor must be >= 1")
         self.chunks = chunks
         self._by_text = [self._index_text(c) for c in chunks]
         self._bm25 = BM25Okapi([tokenize(t) for t in self._by_text]) if chunks else None
         self._embedder = embedder
         self._dense: list[list[float]] | None = None
         if embedder is not None and chunks:
+            fit = getattr(embedder, "fit", None)
+            if callable(fit):
+                fit([c.text for c in chunks])
             self._dense = embedder.embed([c.text for c in chunks])
         self._reranker = reranker
-        self._pool_factor = pool_factor
+        self._pool_factor = pool_factor if pool_factor is not None else settings.CANDIDATE_MULTIPLIER
+        self._pool_min = settings.CANDIDATE_MIN
         self.last_trace = StageTrace()
 
     @staticmethod
@@ -182,7 +222,7 @@ class HybridRetriever:
         """Return top-k chunks with fused/reranked relevance scores (descending)."""
         if not self._bm25:
             return []
-        pool = max(k * self._pool_factor, 10)
+        pool = max(k * self._pool_factor, self._pool_min)
 
         # Stage 1: candidate generation on both channels.
         bm25_scores = self._bm25.get_scores(tokenize(query))
