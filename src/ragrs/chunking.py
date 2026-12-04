@@ -138,8 +138,9 @@ def chunk_blocks(doc_id: str, blocks: list[Block]) -> list[Chunk]:
             if legal is not None:
                 tag, m = legal
                 if tag == "art":
-                    current_article = m.group("title").strip()
-                    new_section([current_article], [], page=block.page)
+                    article_title = m.group("title").strip()
+                    current_article = article_title
+                    new_section([article_title], [], page=block.page)
                 elif tag == "exh":
                     current_article = None
                     new_section([m.group("title").strip()], [], page=block.page)
@@ -175,8 +176,9 @@ def chunk_blocks(doc_id: str, blocks: list[Block]) -> list[Chunk]:
             if legal is not None:
                 tag, m = legal
                 if tag == "art":
-                    current_article = m.group("title").strip()
-                    new_section([current_article], [], page=block.page)
+                    article_title = m.group("title").strip()
+                    current_article = article_title
+                    new_section([article_title], [], page=block.page)
                 elif tag == "exh":
                     current_article = None
                     new_section([m.group("title").strip()], [], page=block.page)

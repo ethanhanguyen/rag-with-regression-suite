@@ -243,7 +243,7 @@ def test_separate_judge_debiases(monkeypatch, tmp_path):
     judge, kind = judge_from_env(generator)
     assert kind == "separate"
     assert judge is not generator
-    assert judge._model == "judge-model"
+    assert getattr(judge, "_model", None) == "judge-model"
 
 
 def test_judge_unparseable_score_counts_as_zero(tmp_path):

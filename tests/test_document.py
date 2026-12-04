@@ -141,7 +141,7 @@ class TestOversizedSplitting:
         try:
             chunks = chunk_document("doc", self._section_doc(6))
             # the first paragraph of part n is the last paragraph of part n-1
-            for a, b in zip(chunks, chunks[1:]):
+            for a, b in zip(chunks, chunks[1:], strict=False):
                 assert a.text.split("\n\n")[-1] == b.text.split("\n\n")[0]
         finally:
             settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = old_max, old_overlap

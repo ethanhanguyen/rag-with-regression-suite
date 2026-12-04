@@ -59,7 +59,7 @@ def _norm_number(atom: str) -> str:
 class ClaimCheck:
     sentence: str
     cited: list[int]
-    atoms: list[str]
+    atoms: list[tuple[str, str]]
     violations: list[str] = field(default_factory=list)
 
 
