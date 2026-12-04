@@ -108,7 +108,10 @@ Chunk-size effects are measured separately in
 (splitting without overlap costs MRR; one paragraph of overlap restores it; and the
 sweep surfaced a one-line tokenizer fix — dotted section numbers — worth more than
 every chunking knob combined). The production failure modes this repo guards against
-are cataloged in [`docs/failure-catalog.md`](docs/failure-catalog.md).
+are cataloged in [`docs/failure-catalog.md`](docs/failure-catalog.md). The day-one
+dashboard metrics and their incidents live in
+[`docs/metrics-day-one.md`](docs/metrics-day-one.md); the RAG-over-fine-tuning decision
+record is [`docs/adr-001-rag-over-fine-tuning.md`](docs/adr-001-rag-over-fine-tuning.md).
 
 ## Configuration
 
