@@ -20,17 +20,18 @@ from pathlib import Path
 
 from ..chunking import chunk_corpus
 from ..generation import ANSWER_SYSTEM, format_context, format_prompt
-from ..llm import LLM, embedder_from_env, llm_from_env
-from ..retrieval import Embedder, HybridRetriever, TfidfEmbedder
-from ..settings import ABSENT_K, BASELINE_PATH, DEFAULT_CORPUS, EVAL_K, TOLERANCE
+from ..llm import LLM, embedder_from_env, judge_from_env, llm_from_env
+from ..retrieval import Embedder, HybridRetriever, LexicalOverlapReranker, TfidfEmbedder
+from ..settings import ABSENT_K, BASELINE_PATH, DEFAULT_CORPUS, EVAL_K, RERANK, TOLERANCE
+from ..verification import verify_citations
 from .golden import load_golden
 from .judge import judge_faithfulness
-from .metrics import hit_rate_at_k, mrr, recall_at_k
+from .metrics import hit_rate_at_k, mrr, ndcg_at_k, recall_at_k
 
 logger = logging.getLogger(__name__)
 
-_BASELINE_METRICS = ("hit_at_k", "mrr", "recall_at_k", "fpr")
-_HIGHER_IS_BETTER = ("hit_at_k", "mrr", "recall_at_k", "faithfulness", "abstention")
+_BASELINE_METRICS = ("hit_at_k", "mrr", "recall_at_k", "ndcg_at_k", "fpr", "grounding_rate")
+_HIGHER_IS_BETTER = ("hit_at_k", "mrr", "recall_at_k", "ndcg_at_k", "grounding_rate", "faithfulness", "abstention", "judge_agreement")
 _LOWER_IS_BETTER = ("fpr",)
 
 
@@ -45,12 +46,11 @@ def load_corpus(corpus_dir: Path | str) -> dict[str, str]:
     return docs
 
 
-def config_label(embedder: Embedder | None) -> str:
-    if embedder is None:
-        return "bm25"
-    if isinstance(embedder, TfidfEmbedder):
-        return "hybrid-tfidf"
-    return "hybrid"
+def config_label(embedder: Embedder | None, rerank: str = "off") -> str:
+    label = "bm25" if embedder is None else ("hybrid-tfidf" if isinstance(embedder, TfidfEmbedder) else "hybrid")
+    if rerank != "off":
+        label += f"-rerank-{rerank}"
+    return label
 
 
 def run_eval(
@@ -59,21 +59,31 @@ def run_eval(
     embedder: Embedder | None = None,
     golden_path: str | Path | None = None,
     llm: LLM | None = None,
+    rerank: str | None = None,
 ) -> dict:
     """Run the golden set against the corpus; returns the metrics dict."""
     k = k if k is not None else EVAL_K
+    rerank_mode = rerank if rerank is not None else RERANK
     docs = load_corpus(corpus_dir)
     chunks, fingerprint = chunk_corpus(docs)
-    retriever = HybridRetriever(chunks, embedder=embedder)
+    reranker = LexicalOverlapReranker(chunks) if rerank_mode == "lexical" else None
+    retriever = HybridRetriever(chunks, embedder=embedder, reranker=reranker)
     cases = load_golden(golden_path)
-    logger.info("eval start: config=%s k=%d cases=%d chunks=%d", config_label(embedder), k, len(cases), len(chunks))
+    judge, judge_kind = judge_from_env(llm)
+    logger.info(
+        "eval start: config=%s k=%d cases=%d chunks=%d rerank=%s judge=%s",
+        config_label(embedder, rerank_mode), k, len(cases), len(chunks), rerank_mode, judge_kind,
+    )
 
     hits: list[float] = []
     recips: list[float] = []
     recalls: list[float] = []
+    ndcgs: list[float] = []
     fps: list[float] = []
     faiths: list[float] = []
     abstains: list[float] = []
+    groundings: list[float] = []
+    agreements: list[float] = []
     per_case: list[dict] = []
 
     for case in cases:
@@ -96,22 +106,31 @@ def run_eval(
             h = hit_rate_at_k(ids, relevant, k)
             r = mrr(ids, relevant)
             rc = recall_at_k(ids, relevant, k)
+            nd = ndcg_at_k(ids, relevant, k)
             hits.append(h)
             recips.append(r)
             recalls.append(rc)
-            entry.update(hit=h, mrr=r, recall=rc)
+            ndcgs.append(nd)
+            entry.update(hit=h, mrr=r, recall=rc, ndcg=nd)
 
         if llm is not None:
             context = format_context(retrieved)
             answer = llm.complete(ANSWER_SYSTEM, format_prompt(case.question, context))
             entry["answer"] = answer
+            report = verify_citations(answer, [c.text for c, _ in retrieved])
+            entry["verification"] = report.summary()
+            grounded = 1.0 if report.clean else 0.0
+            groundings.append(grounded)
+            entry["grounded"] = grounded
             if case.expect == "no_answer":
                 abstained = answer.strip().upper().startswith("NOT IN CONTEXT")
                 abstains.append(1.0 if abstained else 0.0)
                 entry["abstained"] = abstained
-            else:
-                entry["faithfulness"] = judge_faithfulness(llm, case.question, answer, context)
-                faiths.append(entry["faithfulness"])
+            elif judge is not None:
+                score = judge_faithfulness(judge, case.question, answer, context)
+                entry["faithfulness"] = score
+                faiths.append(score)
+                agreements.append(1.0 if (score >= 0.5) == bool(grounded) else 0.0)
 
         per_case.append(entry)
 
@@ -119,22 +138,34 @@ def run_eval(
         return round(sum(values) / len(values), 4) if values else 0.0
 
     result: dict = {
-        "config": config_label(embedder),
+        "config": config_label(embedder, rerank_mode),
         "corpus_fingerprint": fingerprint,
         "k": k,
         "cases": len(cases),
+        "chunks": len(chunks),
         "retrieval_cases": len(hits),
         "hit_at_k": _mean(hits),
         "mrr": _mean(recips),
         "recall_at_k": _mean(recalls),
+        "ndcg_at_k": _mean(ndcgs),
         "fpr": _mean(fps),
-        "judge": "llm" if llm is not None else "skipped",
+        "judge": judge_kind,
         "per_case": per_case,
     }
+    if rerank_mode != "off":
+        result["rerank"] = {
+            "mode": rerank_mode,
+            "applied": retriever.last_trace.reranked,
+            "avg_positions_moved": round(retriever.last_trace.rerank_moved / max(len(cases), 1), 2),
+        }
     if faiths:
         result["faithfulness"] = _mean(faiths)
     if abstains:
         result["abstention"] = _mean(abstains)
+    if groundings:
+        result["grounding_rate"] = _mean(groundings)
+    if agreements:
+        result["judge_agreement"] = _mean(agreements)
     logger.info(
         "eval done: hit@k=%s mrr=%s recall@k=%s fpr=%s",
         result["hit_at_k"],
@@ -156,7 +187,7 @@ def gate(result: dict, baseline_path: Path | str | None = None, update: bool = F
 
     if update:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {metric: result[metric] for metric in _BASELINE_METRICS}
+        payload = {metric: result[metric] for metric in _BASELINE_METRICS if metric in result}
         payload["corpus_fingerprint"] = result["corpus_fingerprint"]
         for metric in ("faithfulness", "abstention"):
             if metric in result:
@@ -224,20 +255,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update-baseline", action="store_true", help="persist current metrics as the new floor")
     parser.add_argument("--json", action="store_true", help="emit full per-case JSON")
     parser.add_argument("--golden", default=None, help="path to a golden Q&A YAML (default: shipped set)")
+    parser.add_argument("--baseline", default=None, help="baseline file (default: per-golden — evals/baselines_{stem}.json)")
     parser.add_argument("--hybrid", action="store_true", help="offline hybrid mode: TF-IDF dense stand-in + RRF")
+    parser.add_argument("--rerank", default=None, choices=["off", "lexical"], help="rerank stage over the fused pool")
+    parser.add_argument("--no-gate", action="store_true", help="measure only — skip baseline comparison (sweeps)")
     parser.add_argument("--k", type=int, default=None, help="top-k for retrieval metrics")
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
 
     embedder: Embedder | None = TfidfEmbedder() if args.hybrid else embedder_from_env()
+    baseline = args.baseline
+    if baseline is None and args.golden:
+        # a non-default golden set gets its own baseline file — sweeping or
+        # evaluating an alternate corpus must never clobber the shipped floor
+        baseline = f"evals/baselines_{Path(args.golden).stem}.json"
     result = run_eval(
         Path(args.corpus),
         k=args.k,
         embedder=embedder,
         golden_path=args.golden,
         llm=llm_from_env(),
+        rerank=args.rerank,
     )
     if args.json:
         print(json.dumps(result, indent=2))
     else:
         print(json.dumps({key: value for key, value in result.items() if key != "per_case"}, indent=2))
-    return gate(result, update=args.update_baseline)
+    if args.no_gate:
+        return 0
+    return gate(result, baseline_path=baseline, update=args.update_baseline)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

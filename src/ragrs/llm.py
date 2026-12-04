@@ -72,6 +72,27 @@ def llm_from_env() -> LLM | None:
     )
 
 
+def judge_from_env(generator: LLM | None) -> tuple[LLM | None, str]:
+    """Build the judge LLM from RR_JUDGE_* — de-biased from the generator.
+
+    A model grading its own output is biased toward agreement. When a separate
+    judge endpoint is configured (RR_JUDGE_BASE_URL), use it; otherwise fall
+    back to the generator and say so — the eval result records which judge ran,
+    and the caveat is data, not a footnote.
+    """
+    base = os.environ.get("RR_JUDGE_BASE_URL")
+    if base:
+        return OpenAICompatLLM(
+            base_url=base,
+            model=os.environ.get("RR_JUDGE_MODEL", settings.DEFAULT_LLM_MODEL),
+            api_key=os.environ.get("RR_JUDGE_API_KEY"),
+            timeout=settings.LLM_TIMEOUT,
+        ), "separate"
+    if generator is not None:
+        logger.warning("no RR_JUDGE_BASE_URL — judge falls back to the generator (self-judging bias)")
+    return generator, "self" if generator is not None else "skipped"
+
+
 def embedder_from_env() -> Embedder | None:
     """Build the configured embedder, or None (BM25-only mode)."""
     base = os.environ.get("RR_EMBED_BASE_URL")

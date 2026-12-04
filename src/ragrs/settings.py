@@ -43,6 +43,8 @@ EVAL_K = _int("RR_EVAL_K", TOP_K)  # k for eval metrics
 # Chunking
 CHUNK_WINDOW = _int("RR_CHUNK_WINDOW", 900)  # fallback window size (chars)
 CHUNK_OVERLAP = _int("RR_CHUNK_OVERLAP", 150)
+CHUNK_MAX_CHARS = _int("RR_CHUNK_MAX_CHARS", 0)  # split oversized sections; 0 = off
+CHUNK_OVERLAP_PARAS = _int("RR_CHUNK_OVERLAP_PARAS", 0)  # paragraphs of context repeated at split points
 SLUG_MAX_WORDS = _int("RR_SLUG_MAX_WORDS", 4)  # words per heading in chunk ids
 FINGERPRINT_HEX_CHARS = _int("RR_FINGERPRINT_HEX_CHARS", 12)
 
@@ -60,6 +62,9 @@ EMBED_TIMEOUT = _float("RR_EMBED_TIMEOUT", 60.0)
 DEFAULT_LLM_MODEL = _str("RR_LLM_MODEL", "llama3.1")
 DEFAULT_EMBED_MODEL = _str("RR_EMBED_MODEL", "nomic-embed-text")
 FAKE_LLM_MAX_CHARS = _int("RR_FAKE_LLM_MAX_CHARS", 400)
+
+# Rerank stage: off | lexical (deterministic stand-in)
+RERANK = _str("RR_RERANK", "off")
 
 # CLI defaults
 DEFAULT_CORPUS = _str("RR_CORPUS", "fixtures")

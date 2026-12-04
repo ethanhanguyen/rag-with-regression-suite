@@ -29,7 +29,7 @@ from rank_bm25 import BM25Okapi
 from . import settings
 from .chunking import Chunk
 
-_TOKEN = re.compile(r"[a-zA-Z0-9]+")
+_TOKEN = re.compile(r"\d+(?:\.\d+)+|[a-zA-Z0-9]+")  # dotted numbers stay whole ("2.1.3" ≠ [2,1,3])
 _STOP = {
     "the", "a", "an", "of", "to", "for", "and", "or", "in", "on", "is", "are",
     "be", "by", "with", "as", "at", "that", "this", "it", "from", "any", "all",

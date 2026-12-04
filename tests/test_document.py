@@ -109,3 +109,52 @@ class TestBlockChunking:
             Block("heading", "Service Levels Continue", level=2, page=2),
         ]
         assert len(stitch_cross_page(blocks)) == 2
+
+
+class TestOversizedSplitting:
+    def _section_doc(self, paragraphs: int, words: int = 60) -> str:
+        body = "\n\n".join(f"Paragraph {i} " + "clause text " * words for i in range(paragraphs))
+        return f"# Long Section\n\n{body}\n"
+
+    def test_no_split_by_default(self):
+        chunks = chunk_document("doc", self._section_doc(6))
+        assert all("--part" not in c.id for c in chunks), "default config must keep sections whole"
+
+    def test_split_produces_parts_with_stable_breadcrumb(self):
+        import ragrs.settings as settings
+
+        old_max, old_overlap = settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS
+        settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = 700, 1
+        try:
+            chunks = chunk_document("doc", self._section_doc(6))
+            assert len(chunks) > 1
+            assert all(c.heading_path == ["Long Section"] for c in chunks)
+            assert all(c.id.startswith(chunks[0].id.split("--part")[0]) for c in chunks)
+        finally:
+            settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = old_max, old_overlap
+
+    def test_overlap_paragraph_spans_split_boundary(self):
+        import ragrs.settings as settings
+
+        old_max, old_overlap = settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS
+        settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = 700, 1
+        try:
+            chunks = chunk_document("doc", self._section_doc(6))
+            # the first paragraph of part n is the last paragraph of part n-1
+            for a, b in zip(chunks, chunks[1:]):
+                assert a.text.split("\n\n")[-1] == b.text.split("\n\n")[0]
+        finally:
+            settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = old_max, old_overlap
+
+    def test_no_content_lost_in_split(self):
+        import ragrs.settings as settings
+
+        old_max, old_overlap = settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS
+        settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = 700, 0
+        try:
+            full = chunk_document("doc", self._section_doc(6))[0].text
+            parts = chunk_document("doc", self._section_doc(6))
+            joined = " ".join(p.text for p in parts)
+            assert all(w in joined for w in full.split())
+        finally:
+            settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = old_max, old_overlap

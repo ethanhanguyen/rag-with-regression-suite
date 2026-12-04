@@ -6,6 +6,7 @@ from . import settings
 from .caching import QueryCache
 from .llm import LLM, FakeLLM
 from .retrieval import HybridRetriever
+from .verification import verify_citations
 
 ANSWER_SYSTEM = (
     "You answer strictly from the numbered context passages. "
@@ -60,9 +61,11 @@ class RAGPipeline:
         hits, cache_hit = self.retrieve(query)
         context = format_context(hits)
         text = self.llm.complete(ANSWER_SYSTEM, format_prompt(query, context))
+        verification = verify_citations(text, [c.text for c, _ in hits])
         return {
             "query": query,
             "answer": text,
             "citations": [(c.id, c.doc_id, c.breadcrumb) for c, _ in hits],
             "cache_hit": cache_hit,
+            "verification": verification.summary(),
         }

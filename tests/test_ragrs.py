@@ -219,10 +219,31 @@ def test_judge_scores_faithfulness_and_abstention(tmp_path):
         ]
     )
     result = run_eval(_p("fixtures"), golden_path=golden, llm=llm)
-    assert result["judge"] == "llm"
+    assert result["judge"] == "self"  # no separate RR_JUDGE_BASE_URL — bias is recorded, not hidden
     assert result["faithfulness"] == 0.9
+    assert result["grounding_rate"] == 1.0  # scripted answer quotes the passage verbatim
     assert result["abstention"] == 1.0
     assert result["retrieval_cases"] == 1  # no_answer excluded from retrieval aggregates
+
+
+def test_separate_judge_debiases(monkeypatch, tmp_path):
+    """A distinct judge endpoint is used for scoring, not the generator."""
+    golden = tmp_path / "mini_golden.yaml"
+    golden.write_text(
+        "cases:\n"
+        '  - question: "How much notice to terminate?"\n'
+        "    doc: msa_service\n"
+        '    section: "Termination for Convenience"\n'
+    )
+    monkeypatch.setenv("RR_JUDGE_BASE_URL", "http://judge.local/v1")
+    monkeypatch.setenv("RR_JUDGE_MODEL", "judge-model")
+    from ragrs.llm import judge_from_env
+
+    generator = ScriptedLLM(["unused"])
+    judge, kind = judge_from_env(generator)
+    assert kind == "separate"
+    assert judge is not generator
+    assert judge._model == "judge-model"
 
 
 def test_judge_unparseable_score_counts_as_zero(tmp_path):

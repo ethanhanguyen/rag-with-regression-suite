@@ -220,6 +220,12 @@ def chunk_blocks(doc_id: str, blocks: list[Block]) -> list[Chunk]:
             )
         )
 
+    # Oversized sections -> split at paragraph boundaries (breadcrumb preserved,
+    # ids stay deterministic). CHUNK_MAX_CHARS=0 keeps sections whole (the
+    # default: the shipped baseline was measured with unsplit sections).
+    if settings.CHUNK_MAX_CHARS > 0:
+        chunks = _split_oversized(chunks, fp)
+
     # No structure at all -> sliding window so retrieval still has grain.
     if len(chunks) <= 1 and len(text) > settings.CHUNK_WINDOW * 1.5:
         chunks = []
@@ -237,6 +243,59 @@ class _Section:
     kind: str = "text"
     page_start: int | None = None
     page_end: int | None = None
+
+
+def _split_oversized(chunks: list[Chunk], fp: str) -> list[Chunk]:
+    """Split chunks longer than CHUNK_MAX_CHARS at paragraph boundaries.
+
+    Each part keeps the parent's heading path; ids gain a ``--part{nn}`` suffix
+    so golden sets that match on breadcrumb still resolve. CHUNK_OVERLAP_PARAS
+    paragraphs from the previous part are prepended to the next so a fact that
+    straddles a split is retrievable from both sides — same reason sliding
+    windows overlap, but paragraph-aligned so splits never cut mid-sentence.
+    """
+    out: list[Chunk] = []
+    for chunk in chunks:
+        if len(chunk.text) <= settings.CHUNK_MAX_CHARS:
+            out.append(chunk)
+            continue
+        # paragraph units: double newline if present, else single lines
+        units = [p for p in chunk.text.split("\n\n") if p.strip()] if "\n\n" in chunk.text else [
+            ln for ln in chunk.text.split("\n") if ln.strip()
+        ]
+        if len(units) < 2:
+            out.append(chunk)
+            continue
+        parts: list[list[str]] = []
+        current: list[str] = []
+        size = 0
+        for para in units:
+            if current and size + len(para) > settings.CHUNK_MAX_CHARS:
+                parts.append(current)
+                overlap = list(parts[-1][-settings.CHUNK_OVERLAP_PARAS :]) if settings.CHUNK_OVERLAP_PARAS else []
+                current = overlap
+                size = sum(len(p) for p in current)
+            current.append(para)
+            size += len(para)
+        if current:
+            parts.append(current)
+        if len(parts) <= 1:
+            out.append(chunk)
+            continue
+        for n, part in enumerate(parts):
+            out.append(
+                Chunk(
+                    id=f"{chunk.id}--part{n:02d}",
+                    doc_id=chunk.doc_id,
+                    text="\n\n".join(part).strip(),
+                    heading_path=list(chunk.heading_path),
+                    index=chunk.index,
+                    page_start=chunk.page_start if n == 0 else None,
+                    page_end=chunk.page_end if n == len(parts) - 1 else None,
+                    kind=chunk.kind,
+                )
+            )
+    return out
 
 
 def chunk_document(doc_id: str, text: str) -> list[Chunk]:

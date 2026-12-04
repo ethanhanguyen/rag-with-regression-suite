@@ -11,12 +11,13 @@ import json
 import logging
 import sys
 
+from . import settings
 from .chunking import chunk_corpus
 from .evals.runner import load_corpus
 from .evals.runner import main as eval_main
 from .generation import RAGPipeline
 from .llm import embedder_from_env, llm_from_env
-from .retrieval import HybridRetriever
+from .retrieval import HybridRetriever, LexicalOverlapReranker
 from .settings import DEFAULT_CORPUS
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,8 @@ logger = logging.getLogger(__name__)
 def _build(corpus_dir: str) -> tuple[RAGPipeline, int]:
     docs = load_corpus(corpus_dir)
     chunks, fingerprint = chunk_corpus(docs)
-    retriever = HybridRetriever(chunks, embedder=embedder_from_env())
+    reranker = LexicalOverlapReranker(chunks) if settings.RERANK == "lexical" else None
+    retriever = HybridRetriever(chunks, embedder=embedder_from_env(), reranker=reranker)
     return RAGPipeline(retriever, fingerprint, llm=llm_from_env()), len(chunks)
 
 
@@ -69,7 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     p_eval.add_argument("--update-baseline", action="store_true")
     p_eval.add_argument("--json", action="store_true", help="emit full per-case JSON")
     p_eval.add_argument("--golden", default=None, help="path to an alternate golden Q&A YAML")
+    p_eval.add_argument("--baseline", default=None, help="baseline file (default: per-golden)")
     p_eval.add_argument("--hybrid", action="store_true", help="offline hybrid: TF-IDF dense stand-in + RRF")
+    p_eval.add_argument("--rerank", default=None, choices=["off", "lexical"], help="rerank stage over the fused pool")
     p_eval.add_argument("--k", type=int, default=None)
     p_eval.set_defaults(func=lambda a: eval_main(_eval_argv(a)))
 
@@ -94,8 +98,12 @@ def _eval_argv(args: argparse.Namespace) -> list[str]:
         argv.append("--json")
     if args.golden:
         argv.extend(["--golden", args.golden])
+    if args.baseline:
+        argv.extend(["--baseline", args.baseline])
     if args.hybrid:
         argv.append("--hybrid")
+    if args.rerank:
+        argv.extend(["--rerank", args.rerank])
     if args.k is not None:
         argv.extend(["--k", str(args.k)])
     return argv

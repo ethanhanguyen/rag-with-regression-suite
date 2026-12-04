@@ -1,0 +1,99 @@
+# Sweep corpus golden set — section-addressed present-cases only.
+# FPR/absent cases need crafted lure docs; the shipped legal set covers those.
+cases:
+  - question: "What does section 1.2.3 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.2.3"
+
+  - question: "What does section 1.2.4 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.2.4"
+
+  - question: "What does section 1.2.5 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.2.5"
+
+  - question: "What does section 1.2.7 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.2.7"
+
+  - question: "What does section 1.2.9 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.2.9"
+
+  - question: "What does section 1.3.2 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.3.2"
+
+  - question: "What does section 1.3.3 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.3.3"
+
+  - question: "What does section 1.3.4 require regarding assignment?"
+    doc: sweep_agreement_1
+    section: "SECTION 1.3.4"
+
+  - question: "What does section 1.1.1 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.1"
+
+  - question: "What does section 1.1.2 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.2"
+
+  - question: "What does section 1.1.3 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.3"
+
+  - question: "What does section 1.1.5 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.5"
+
+  - question: "What does section 1.1.6 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.6"
+
+  - question: "What does section 1.1.7 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.7"
+
+  - question: "What does section 1.1.8 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.8"
+
+  - question: "What does section 1.1.9 require regarding compliance?"
+    doc: sweep_agreement_2
+    section: "SECTION 1.1.9"
+
+  - question: "What does section 1.1.1 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.1.1"
+
+  - question: "What does section 1.1.2 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.1.2"
+
+  - question: "What does section 1.1.4 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.1.4"
+
+  - question: "What does section 1.1.5 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.1.5"
+
+  - question: "What does section 1.2.1 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.2.1"
+
+  - question: "What does section 1.2.2 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.2.2"
+
+  - question: "What does section 1.2.3 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.2.3"
+
+  - question: "What does section 1.3.1 require regarding audit rights?"
+    doc: sweep_agreement_3
+    section: "SECTION 1.3.1"
+
