@@ -132,8 +132,11 @@ def parse_pdf(path: str | Path, max_pages: int = 200) -> list[Block]:
         elif _pdf_table_like(text):
             blocks.append(Block("table", text, page=page_no, meta={"table_like": True}))
         else:
-            blocks.append(Block("paragraph", text, page=page_no, meta={"size": round(size, 1)}))
-    return blocks
+            # collapse justified-text spacing artifacts ("SECTION  2.1" → "SECTION 2.1")
+            blocks.append(
+                Block("paragraph", re.sub(r"\s{2,}", " ", text).strip(), page=page_no, meta={"size": round(size, 1)})
+            )
+    return _coalesce_tables(blocks)
 
 
 def _modal(values: list[float]) -> float | None:
@@ -146,8 +149,32 @@ def _modal(values: list[float]) -> float | None:
 
 
 def _pdf_table_like(text: str) -> bool:
-    """A line with 2+ multi-space column gaps smells like a table row."""
-    return len(re.findall(r"\S\s{2,}\S", text)) >= 2
+    """A line with 2+ wide (3+ space) column gaps smells like a table row.
+
+    3+ spaces, not 2: justified body text often extracts with double spaces,
+    but real table rows separate columns by much more.
+    """
+    return len(re.findall(r"\S\s{3,}\S", text)) >= 2
+
+
+def _coalesce_tables(blocks: list[Block]) -> list[Block]:
+    """Merge runs of adjacent table-like lines into one table block."""
+    out: list[Block] = []
+    for b in blocks:
+        prev = out[-1] if out else None
+        if (
+            b.kind == "table"
+            and prev is not None
+            and prev.kind == "table"
+            and prev.page is not None
+            and b.page is not None
+            and b.page - prev.page <= 1
+        ):
+            prev.text = f"{prev.text}\n{b.text}"
+            prev.page = b.page
+            continue
+        out.append(b)
+    return out
 
 
 def blocks_to_text(blocks: list[Block]) -> str:

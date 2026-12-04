@@ -158,3 +158,20 @@ class TestOversizedSplitting:
             assert all(w in joined for w in full.split())
         finally:
             settings.CHUNK_MAX_CHARS, settings.CHUNK_OVERLAP_PARAS = old_max, old_overlap
+
+
+class TestPdfParser:
+    def test_pdf_fixture_parses_end_to_end(self):
+        """Real two-page PDF: headings by font size, page-straddling clause stitched."""
+        import pytest
+
+        pytest.importorskip("pdfminer.high_level", reason="uv sync --extra pdf")
+        from ragrs.chunking import chunk_pdf
+
+        chunks = chunk_pdf("msa_hosting", "fixtures/msa_hosting.pdf")
+        assert chunks, "PDF must produce chunks"
+        stitched = [c for c in chunks if "99.9" in c.text and "monthly" in c.text.lower()]
+        assert stitched, "page-straddling clause must be stitched into one chunk"
+        assert any(c.heading_path and "ARTICLE" in " ".join(c.heading_path).upper() for c in chunks)
+        spans = [(c.page_start, c.page_end) for c in chunks if c.page_start]
+        assert spans, "page spans must be recorded"
